@@ -1443,7 +1443,7 @@ function frameBody(){
     let roll=0, pitch=0, Z=0;
     if(u<a1){ /* 왼쪽 위로, X축으로 한 바퀴 넘어가며 작아지고 뒤(먼 쪽)로 멀어지며 사라짐 */
       const k=sm(0,1,(u-a0)/(a1-a0)), kx=k*k*(3-2*k);
-      X=L(x0,-vw*.95,kx); Y=L(y0,vh*.6,Math.sin(k*Math.PI/2)); S=L(s0,s0*.2,sm(0,.75,k)); Z=L(0,-14,k);
+      X=L(x0,-vw*.95,kx); Y=L(y0,vh*.6,Math.sin(k*Math.PI/2)); S=L(s0,s0*.62,k); Z=L(0,-5,k);   /* 적당히 작아지며 멀어짐 */
       roll=Math.sin(k*Math.PI)*.6; pitch=Math.sin(k*Math.PI/2)*1.35; }   /* 윗면이 보이게 앞으로 넘어감 (뒷면은 어두워 안 보임) */
     else if(u<b1){ X=xs; Y=ty; S=sc; snapSweep=true; }   /* 화면 밖: 다시 들어올 자리로 바로 옮김 (보이는 이동 없음) */
     else if(u<a2){ const k=(u-b1)/(a2-b1), e=k<.5?2*k*k:1-2*(1-k)*(1-k); X=L(xs,xe,L(k,e,.5)); Y=ty+Math.sin(k*Math.PI)*th*.08; S=sc; }
