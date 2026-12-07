@@ -1,22 +1,24 @@
 <!-- THE FLICK · 6·25 M1 철모 스크롤 섹션 (아임웹 코드 위젯에 그대로 붙여넣기) -->
-<!-- data-glb 에 helmet.glb 를 올린 주소를 넣으세요 -->
 <div class="flick-helmet" data-glb="https://cdn.jsdelivr.net/gh/sigallery0120-sys/theflick-about@__REF__/imweb/helmet/helmet.glb"
-     style="position:relative;width:100%;height:600px;overflow:hidden;background:transparent">
-  <canvas style="position:absolute;inset:0;width:100%;height:100%;display:block"></canvas>
+     style="position:relative;width:100%;height:600px;overflow:visible">
+  <canvas style="position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none"></canvas>
 </div>
 <script>
 (() => {
   /* ---- 조절값 ---- */
   const S = {
-    turns: 1.0,         // 구간을 지나는 동안 회전 바퀴 수
-    tilt: 0.22,         // 윗면이 보이게 앞으로 숙이는 정도(라디안)
-    wobble: 0.06,       // 회전하면서 살짝 흔들리는 정도
-    size: 0.64,         // 600px 중 헬멧이 차지하는 높이 비율
-    travel: 0.85,       // 위→아래 이동 범위 (0 = 제자리, 1 = 끝에서 끝)
-    smooth: 0.085,      // 스크롤 따라오는 부드러움 (작을수록 느긋)
-    exposure: 1.18,     // 전체 밝기
-    tint: [0.66, 0.53, 0.47], // 녹 색 보정 (RGB 곱)
-    clearcoat: 0.22     // 표면 광택 층
+    x: 0.23,            // 가로 위치 (0 = 위젯 왼쪽 끝, 0.5 = 가운데, 1 = 오른쪽 끝) — PC
+    reach: 620,         // 위쪽(Overview 글 옆 빈 칸)으로 떠오르는 높이(px) — PC. 0이면 600px 안에서만
+    sizePx: 300,        // 철모 높이(px, 턱끈 포함)
+    turns: 1.0,         // 지나가는 동안 회전 바퀴 수
+    tilt: 0.24,         // 윗면이 보이게 숙이는 정도
+    float: 1.0,         // 무중력 둥실거림 세기 (0 = 끔)
+    spring: 0.016,      // 스크롤 따라오는 힘 (작을수록 느긋하게 늦게 따라옴)
+    damping: 0.9,       // 관성 (클수록 더 오래 미끄러짐, 0.8~0.95)
+    mobile: 768,        // 이 폭보다 좁으면 가운데 정렬 + 600px 안에서만
+    exposure: 1.18,
+    tint: [0.66, 0.53, 0.47],
+    clearcoat: 0.22
   };
   const CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0';
 
@@ -29,7 +31,7 @@
     return new Promise(res => {
       const io = new IntersectionObserver(es => {
         if (es.some(e => e.isIntersecting)) { io.disconnect(); res(); }
-      }, { rootMargin: '900px 0px' });
+      }, { rootMargin: '1200px 0px' });
       io.observe(el);
     });
   }
@@ -54,8 +56,6 @@
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.32;
-
-    // 레퍼런스처럼 위-왼쪽 키라이트 + 뒤쪽 림라이트, 나머지는 어둡게
     const key = new THREE.DirectionalLight(0xfff0dc, 3.8); key.position.set(-3, 5, 4); scene.add(key);
     const rim = new THREE.DirectionalLight(0xd6e2ff, 1.6); rim.position.set(3.5, 2.5, -4); scene.add(rim);
     const fill = new THREE.DirectionalLight(0xffe6d0, 0.35); fill.position.set(4, -1, 3); scene.add(fill);
@@ -65,75 +65,83 @@
     const visH = 2 * 10 * Math.tan(THREE.MathUtils.degToRad(13));
 
     const draco = new DRACOLoader().setDecoderPath(CDN + '/examples/jsm/libs/draco/gltf/');
-    const loader = new GLTFLoader().setDRACOLoader(draco);
-    const gltf = await loader.loadAsync(el.dataset.glb);
+    const gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync(el.dataset.glb);
     const model = gltf.scene;
     model.traverse(o => {
       if (!o.isMesh) return;
-      const ms = Array.isArray(o.material) ? o.material : [o.material];
-      ms.forEach(m => {
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => {
         if (m.color) m.color.setRGB(S.tint[0], S.tint[1], S.tint[2]);
         if ('clearcoat' in m) { m.clearcoat = S.clearcoat; m.clearcoatRoughness = 0.32; }
         if (m.map) m.map.anisotropy = 8;
       });
     });
-    // 가운데 정렬 + 높이 1로 맞춤
     const box = new THREE.Box3().setFromObject(model);
     const sz = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
     model.position.sub(c);
-    const unit = 1 / sz.y, wRatio = Math.max(sz.x, sz.z) / sz.y;
-    const inner = new THREE.Group(); inner.add(model); inner.scale.setScalar(unit);
+    const wRatio = Math.max(sz.x, sz.z) / sz.y;
+    const inner = new THREE.Group(); inner.add(model); inner.scale.setScalar(1 / sz.y);
     const pivot = new THREE.Group(); pivot.add(inner); scene.add(pivot);
 
-    let hNow = 1, range = 0;
-    function resize() {
-      const w = el.clientWidth, h = el.clientHeight;
-      if (!w || !h) return;
+    // 레이아웃 (px 기준으로 계산 후 3D 좌표로 변환)
+    let L = { w: 1, h: 1, reach: 0, xPx: 0, hPx: 1 };
+    function layout() {
+      const w = el.clientWidth, h0 = el.clientHeight;
+      if (!w || !h0) return;
+      const wide = window.innerWidth >= S.mobile;
+      const reach = wide ? S.reach : 0;
+      const h = h0 + reach;
+      canvas.style.top = -reach + 'px';
+      canvas.style.height = h + 'px';
       renderer.setSize(w, h, false);
       camera.aspect = w / h; camera.updateProjectionMatrix();
-      const visW = visH * camera.aspect;
-      hNow = Math.min(S.size * visH, (0.82 * visW) / wRatio);
-      pivot.scale.setScalar(hNow);
-      range = Math.max(0, (visH - hNow * 1.15) / 2) * S.travel;
-      dirty = true;
+      const hPx = Math.min(S.sizePx, h0 * 0.62, (wide ? w * 0.42 : w * 0.8) / wRatio);
+      const half = hPx * wRatio * 0.6;
+      const xPx = wide ? Math.min(Math.max(S.x * w, half), w - half) : w / 2;
+      L = { w, h, reach, xPx, hPx };
+      pivot.scale.setScalar(hPx * visH / h);
     }
 
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let target = 0, cur = 0, visible = false, dirty = true, raf = 0;
+    let cur = 0, vel = 0, visible = false, raf = 0, t0 = performance.now();
     function progress() {
-      const r = el.getBoundingClientRect(), vh = window.innerHeight;
-      return Math.min(1, Math.max(0, (vh - r.top) / (vh + r.height)));
+      const r = canvas.getBoundingClientRect(), vh = window.innerHeight;
+      return Math.min(1, Math.max(0, (vh * 0.85 - r.top) / (vh * 0.7 + r.height)));
     }
-    function pose(p) {
-      pivot.position.y = range * (1 - 2 * p);
+    function pose(p, t) {
+      const f = reduce ? 0 : S.float;
+      const wpp = visH / L.h;                                   // 1px 당 3D 길이
+      const margin = L.hPx * 0.6;
+      const yPx = margin + (L.h - 2 * margin) * p + f * 9 * Math.sin(t * 0.9);
+      const xPx = L.xPx + f * 6 * Math.sin(t * 0.55 + 1.3);
+      pivot.position.set((xPx - L.w / 2) * wpp, (L.h / 2 - yPx) * wpp, 0);
       pivot.rotation.set(
-        S.tilt + S.wobble * Math.sin(p * Math.PI * 2),
-        -Math.PI + p * S.turns * Math.PI * 2,
-        S.wobble * 0.8 * Math.sin(p * Math.PI * 3)
+        S.tilt + f * 0.10 * Math.sin(t * 0.47) + 0.12 * Math.sin(p * Math.PI * 2.2) + vel * 6,
+        -Math.PI + p * S.turns * Math.PI * 2 + f * 0.18 * Math.sin(t * 0.31),
+        f * 0.09 * Math.sin(t * 0.38 + 0.7) + 0.07 * Math.sin(p * Math.PI * 3) - vel * 4
       );
     }
-    function tick() {
+    function frame(now) {
       raf = 0;
-      target = progress();
-      const d = target - cur;
-      cur = reduce ? target : cur + d * S.smooth;
-      if (Math.abs(d) < 1e-4) cur = target;
-      pose(cur);
+      const t = (now - t0) / 1000;
+      const target = progress();
+      if (reduce) { cur = target; vel = 0; }
+      else {                                   // 스프링: 느긋하게 따라오다 살짝 지나쳤다 돌아옴
+        vel = (vel + (target - cur) * S.spring) * S.damping;
+        cur += vel;
+      }
+      pose(cur, t);
       renderer.render(scene, camera);
-      dirty = false;
-      if (visible && Math.abs(target - cur) > 1e-4) raf = requestAnimationFrame(tick);
+      if (visible) raf = requestAnimationFrame(frame);
     }
-    const kick = () => { if (visible && !raf) raf = requestAnimationFrame(tick); };
+    const start = () => { if (visible && !raf) raf = requestAnimationFrame(frame); };
 
-    const ro = new ResizeObserver(() => { resize(); kick(); });
-    ro.observe(el);
-    const vio = new IntersectionObserver(es => { visible = es[0].isIntersecting; kick(); });
-    vio.observe(el);
-    window.addEventListener('scroll', kick, { passive: true });
-    window.addEventListener('resize', kick);
-    resize();
-    cur = target = progress();
-    pose(cur); renderer.render(scene, camera);
+    new ResizeObserver(() => { layout(); start(); }).observe(el);
+    window.addEventListener('resize', () => { layout(); start(); });
+    new IntersectionObserver(es => { visible = es[0].isIntersecting; start(); },
+      { rootMargin: '200px 0px' }).observe(canvas);
+    layout();
+    cur = progress();
+    pose(cur, 0); renderer.render(scene, camera);
     el.dataset.loaded = '1';
   }
 })();
