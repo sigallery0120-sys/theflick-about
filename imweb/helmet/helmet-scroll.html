@@ -8,7 +8,7 @@
   /* ---- 조절값 ---- */
   const S = {
     x: 0.23,            // 가로 위치 (0 = 위젯 왼쪽 끝, 0.5 = 가운데, 1 = 오른쪽 끝) — PC
-    reach: 620,         // 위쪽(Overview 글 옆 빈 칸)으로 떠오르는 높이(px) — PC. 0이면 600px 안에서만
+    reach: 620,         // 위쪽(Overview 글 옆 빈 칸)으로 떠오르는 최대 높이(px) — PC. 위 제목 아래까지만 자동으로 맞춤. 0이면 600px 안에서만
     sizePx: 300,        // 철모 높이(px, 턱끈 포함)
     turns: 1.0,         // 지나가는 동안 회전 바퀴 수
     tilt: 0.24,         // 윗면이 보이게 숙이는 정도
@@ -82,21 +82,35 @@
     const inner = new THREE.Group(); inner.add(model); inner.scale.setScalar(1 / sz.y);
     const pivot = new THREE.Group(); pivot.add(inner); scene.add(pivot);
 
+    // 위쪽 빈 칸 높이: 철모 자리 바로 위에 있는 글자(제목 등) 아래까지만 떠오름
+    function freeAbove(xPx, half) {
+      const er = el.getBoundingClientRect(), x0 = er.left + xPx - half, x1 = er.left + xPx + half;
+      const sec = el.closest('[id^="s2"]') || el.parentElement;
+      let lowest = er.top - S.reach;
+      sec.querySelectorAll('h1,h2,h3,h4,h5,h6,p,span,a,img,li,strong,b').forEach(n => {
+        if (el.contains(n)) return;
+        const r = n.getBoundingClientRect();
+        if (!r.width || !r.height || r.bottom > er.top + 1 || r.right < x0 || r.left > x1) return;
+        if (r.bottom > lowest) lowest = r.bottom;
+      });
+      return Math.max(0, Math.min(S.reach, er.top - lowest - 24));
+    }
+
     // 레이아웃 (px 기준으로 계산 후 3D 좌표로 변환)
     let L = { w: 1, h: 1, reach: 0, xPx: 0, hPx: 1 };
     function layout() {
       const w = el.clientWidth, h0 = el.clientHeight;
       if (!w || !h0) return;
       const wide = window.innerWidth >= S.mobile;
-      const reach = wide ? S.reach : 0;
+      const hPx = Math.min(S.sizePx, h0 * 0.62, (wide ? w * 0.42 : w * 0.8) / wRatio);
+      const half = hPx * wRatio * 0.6;
+      const xPx = wide ? Math.min(Math.max(S.x * w, half), w - half) : w / 2;
+      const reach = wide ? freeAbove(xPx, half) : 0;
       const h = h0 + reach;
       canvas.style.top = -reach + 'px';
       canvas.style.height = h + 'px';
       renderer.setSize(w, h, false);
       camera.aspect = w / h; camera.updateProjectionMatrix();
-      const hPx = Math.min(S.sizePx, h0 * 0.62, (wide ? w * 0.42 : w * 0.8) / wRatio);
-      const half = hPx * wRatio * 0.6;
-      const xPx = wide ? Math.min(Math.max(S.x * w, half), w - half) : w / 2;
       L = { w, h, reach, xPx, hPx };
       pivot.scale.setScalar(hPx * visH / h);
     }
@@ -137,6 +151,8 @@
 
     new ResizeObserver(() => { layout(); start(); }).observe(el);
     window.addEventListener('resize', () => { layout(); start(); });
+    window.addEventListener('load', () => { layout(); start(); });
+    setTimeout(() => { layout(); start(); }, 1500);
     new IntersectionObserver(es => { visible = es[0].isIntersecting; start(); },
       { rootMargin: '200px 0px' }).observe(canvas);
     layout();
