@@ -1,0 +1,140 @@
+<!-- THE FLICK · 6·25 M1 철모 스크롤 섹션 (아임웹 코드 위젯에 그대로 붙여넣기) -->
+<!-- data-glb 에 helmet.glb 를 올린 주소를 넣으세요 -->
+<div class="flick-helmet" data-glb="https://cdn.jsdelivr.net/gh/sigallery0120-sys/theflick-about@__REF__/imweb/helmet/helmet.glb"
+     style="position:relative;width:100%;height:600px;overflow:hidden;background:transparent">
+  <canvas style="position:absolute;inset:0;width:100%;height:100%;display:block"></canvas>
+</div>
+<script>
+(() => {
+  /* ---- 조절값 ---- */
+  const S = {
+    turns: 1.0,         // 구간을 지나는 동안 회전 바퀴 수
+    tilt: 0.22,         // 윗면이 보이게 앞으로 숙이는 정도(라디안)
+    wobble: 0.06,       // 회전하면서 살짝 흔들리는 정도
+    size: 0.64,         // 600px 중 헬멧이 차지하는 높이 비율
+    travel: 0.85,       // 위→아래 이동 범위 (0 = 제자리, 1 = 끝에서 끝)
+    smooth: 0.085,      // 스크롤 따라오는 부드러움 (작을수록 느긋)
+    exposure: 1.18,     // 전체 밝기
+    tint: [0.66, 0.53, 0.47], // 녹 색 보정 (RGB 곱)
+    clearcoat: 0.22     // 표면 광택 층
+  };
+  const CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0';
+
+  document.querySelectorAll('.flick-helmet:not([data-ready])').forEach(el => {
+    el.dataset.ready = '1';
+    boot(el).catch(e => console.warn('[flick-helmet]', e));
+  });
+
+  function near(el) {
+    return new Promise(res => {
+      const io = new IntersectionObserver(es => {
+        if (es.some(e => e.isIntersecting)) { io.disconnect(); res(); }
+      }, { rootMargin: '900px 0px' });
+      io.observe(el);
+    });
+  }
+
+  async function boot(el) {
+    await near(el);
+    const [THREE, { GLTFLoader }, { DRACOLoader }, { RoomEnvironment }] = await Promise.all([
+      import(CDN + '/+esm'),
+      import(CDN + '/examples/jsm/loaders/GLTFLoader.js/+esm'),
+      import(CDN + '/examples/jsm/loaders/DRACOLoader.js/+esm'),
+      import(CDN + '/examples/jsm/environments/RoomEnvironment.js/+esm')
+    ]);
+    const canvas = el.querySelector('canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = S.exposure;
+
+    const scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.32;
+
+    // 레퍼런스처럼 위-왼쪽 키라이트 + 뒤쪽 림라이트, 나머지는 어둡게
+    const key = new THREE.DirectionalLight(0xfff0dc, 3.8); key.position.set(-3, 5, 4); scene.add(key);
+    const rim = new THREE.DirectionalLight(0xd6e2ff, 1.6); rim.position.set(3.5, 2.5, -4); scene.add(rim);
+    const fill = new THREE.DirectionalLight(0xffe6d0, 0.35); fill.position.set(4, -1, 3); scene.add(fill);
+
+    const camera = new THREE.PerspectiveCamera(26, 1, 0.1, 100);
+    camera.position.set(0, 0, 10);
+    const visH = 2 * 10 * Math.tan(THREE.MathUtils.degToRad(13));
+
+    const draco = new DRACOLoader().setDecoderPath(CDN + '/examples/jsm/libs/draco/gltf/');
+    const loader = new GLTFLoader().setDRACOLoader(draco);
+    const gltf = await loader.loadAsync(el.dataset.glb);
+    const model = gltf.scene;
+    model.traverse(o => {
+      if (!o.isMesh) return;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      ms.forEach(m => {
+        if (m.color) m.color.setRGB(S.tint[0], S.tint[1], S.tint[2]);
+        if ('clearcoat' in m) { m.clearcoat = S.clearcoat; m.clearcoatRoughness = 0.32; }
+        if (m.map) m.map.anisotropy = 8;
+      });
+    });
+    // 가운데 정렬 + 높이 1로 맞춤
+    const box = new THREE.Box3().setFromObject(model);
+    const sz = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    model.position.sub(c);
+    const unit = 1 / sz.y, wRatio = Math.max(sz.x, sz.z) / sz.y;
+    const inner = new THREE.Group(); inner.add(model); inner.scale.setScalar(unit);
+    const pivot = new THREE.Group(); pivot.add(inner); scene.add(pivot);
+
+    let hNow = 1, range = 0;
+    function resize() {
+      const w = el.clientWidth, h = el.clientHeight;
+      if (!w || !h) return;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h; camera.updateProjectionMatrix();
+      const visW = visH * camera.aspect;
+      hNow = Math.min(S.size * visH, (0.82 * visW) / wRatio);
+      pivot.scale.setScalar(hNow);
+      range = Math.max(0, (visH - hNow * 1.15) / 2) * S.travel;
+      dirty = true;
+    }
+
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let target = 0, cur = 0, visible = false, dirty = true, raf = 0;
+    function progress() {
+      const r = el.getBoundingClientRect(), vh = window.innerHeight;
+      return Math.min(1, Math.max(0, (vh - r.top) / (vh + r.height)));
+    }
+    function pose(p) {
+      pivot.position.y = range * (1 - 2 * p);
+      pivot.rotation.set(
+        S.tilt + S.wobble * Math.sin(p * Math.PI * 2),
+        -Math.PI + p * S.turns * Math.PI * 2,
+        S.wobble * 0.8 * Math.sin(p * Math.PI * 3)
+      );
+    }
+    function tick() {
+      raf = 0;
+      target = progress();
+      const d = target - cur;
+      cur = reduce ? target : cur + d * S.smooth;
+      if (Math.abs(d) < 1e-4) cur = target;
+      pose(cur);
+      renderer.render(scene, camera);
+      dirty = false;
+      if (visible && Math.abs(target - cur) > 1e-4) raf = requestAnimationFrame(tick);
+    }
+    const kick = () => { if (visible && !raf) raf = requestAnimationFrame(tick); };
+
+    const ro = new ResizeObserver(() => { resize(); kick(); });
+    ro.observe(el);
+    const vio = new IntersectionObserver(es => { visible = es[0].isIntersecting; kick(); });
+    vio.observe(el);
+    window.addEventListener('scroll', kick, { passive: true });
+    window.addEventListener('resize', kick);
+    resize();
+    cur = target = progress();
+    pose(cur); renderer.render(scene, camera);
+    el.dataset.loaded = '1';
+  }
+})();
+</script>
